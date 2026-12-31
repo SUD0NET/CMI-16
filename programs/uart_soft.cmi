@@ -1,0 +1,97 @@
+.const RX_MASK 0x0008
+.const TX_HI 0x0090
+.const TX_LO 0x0080
+.const RX_FIRST 619
+.const RX_GAP 405
+.const TX_GAP 406
+
+start:
+    OUT! TX_HI
+    LIT 0
+    DMEM_ADDR! 0
+line:
+    NOP | CALL uart_rx
+    CC: NOP | JMP bad
+    DUP
+    XOR 0x0D
+    NOP | JZ reply
+    DUP
+    DMEM_WR!
+    DROP
+    ADD 1
+    DUP
+    XOR 511
+    NOP | JZ full
+    NOP | JMP line
+bad:
+    DROP
+    NOP | JMP line
+reply:
+    DROP
+full:
+    DMEM_ADDR! 0
+    ADD 1
+    NOP | JMP next
+putc:
+    DMEM_RD@
+    NOP | CALL upper
+    NOP | CALL uart_tx
+next:
+    NOP | DJNZ putc
+    LIT 0x0D
+    NOP | CALL uart_tx
+    LIT 0x0A
+    NOP | CALL uart_tx
+    NOP | JMP start
+
+upper:
+    DUP
+    SUB 0x61
+    DROP
+    CS: NOP | RET
+    DUP
+    SUB 0x7B
+    DROP
+    CS: SUB 0x20
+    NOP | RET
+
+uart_rx:
+    LIT RX_MASK
+    NOP | WAIT 0x0000
+    LIT 0
+    LIT 8
+    NOP | DELAY RX_FIRST
+rx_bit:
+    IN@
+    TST RX_MASK
+    DROP
+    SWAP
+    ROR
+    SWAP
+    NOP | DELAY RX_GAP
+    NOP | DJNZ rx_bit
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    IN@
+    TST RX_MASK
+    DROP | RET
+
+uart_tx:
+    OR 0x0100
+    SHL
+    LIT 10
+tx_bit:
+    SWAP
+    SHR
+    CS: OUT! TX_HI
+    CC: OUT! TX_LO
+    SWAP
+    NOP | DELAY TX_GAP
+    NOP | DJNZ tx_bit
+    DROP | RET

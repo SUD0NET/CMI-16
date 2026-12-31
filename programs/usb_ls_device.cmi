@@ -1,0 +1,393 @@
+.const RXBUF 0xE0
+.const RXBUF1 0xE1
+.const RXBUF4 0xE4
+.const RXBUF7 0xE7
+.const V_NEWADDR 0xF0
+.const V_ADDR 0xF1
+.const V_WACK 0xF2
+.const V_PTR 0xF3
+.const V_LEFT 0xF4
+.const V_EXPECT 0xF5
+.const REPORT 0xF6
+.const V_SEQ 0xF7
+.const D_CFG 0x20
+
+.const LINES 0x0300
+.const DP 0x0100
+.const DM 0x0200
+.const OUT_J 0x0280
+.const OUT_SE0 0x0080
+.const TX_IDLE 0x4280
+.const TX_FLIP 0x4300
+.const ONE 0x2000
+.const T_TURN 40
+
+start:
+    OUT! OUT_J
+    OE! 0
+    CRC_POLY! 0x8005
+    DMEM_ADDR! 0x100
+    DMEM_WR! 0x0112
+    DMEM_WR! 0x0110
+    DMEM_WR! 0x0000
+    DMEM_WR! 0x0800
+    DMEM_WR! 0x1209
+    DMEM_WR! 0x0001
+    DMEM_WR! 0x0100
+    DMEM_WR! 0x0000
+    DMEM_WR! 0x0100
+    DMEM_ADDR! 0x110
+    DMEM_WR! 0x0209
+    DMEM_WR! 0x0019
+    DMEM_WR! 0x0101
+    DMEM_WR! 0x8000
+    DMEM_WR! 0x0932
+    DMEM_WR! 0x0004
+    DMEM_WR! 0x0100
+    DMEM_WR! 0x00FF
+    DMEM_WR! 0x0000
+    DMEM_WR! 0x0507
+    DMEM_WR! 0x0381
+    DMEM_WR! 0x0008
+    DMEM_WR! 0x000A
+    LIT 29
+unpack:
+    DUP
+    ADD 0x00FF
+    DMEM_ADDR!
+    DMEM_RD@
+    SWAP
+    DUP
+    SHL
+    SUB 2
+    DMEM_ADDR!
+    SWAP
+    DUP
+    DMEM_WR!
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    DMEM_WR!
+    NOP | DJNZ unpack
+
+bus_reset:
+    DMEM_ADDR! V_NEWADDR
+    LIT 8
+zero:
+    DMEM_WR! 0
+    NOP | DJNZ zero
+
+idle:
+    IN@
+    TST DP
+    CS: NOP | JMP got_k
+    TST DM
+    DROP
+    CS: NOP | JMP idle
+    NOP | DELAY 60
+    IN@
+    NOP | DELAY 69
+    IN@
+    OR
+    AND LINES
+    NOP | JZ bus_reset
+    NOP | JMP idle
+got_k:
+    DROP
+sync:
+    LIT LINES
+    NOP | WAIT DM
+    LIT LINES
+    NOP | WAIT DP
+    NOP | DELAY 43
+    IN@
+    AND DP
+    NOP | JZ sync
+    DMEM_ADDR! RXBUF
+    LIT DP
+    >R
+    LIT 0x0080
+    LIT 0x6000
+    CRC_INIT! 0xE97F
+    NOP | DELAY 14
+
+rx_bit:
+    IN@
+    AND LINES
+    ZS: NOP | JMP rx_eop
+    DUP
+    R>
+    XOR
+    SWAP
+    >R
+    NOP | JZ rx_one
+    ZS: NOP | JMP rx_stuffed
+    SHR
+    CRC_BIT
+    DROP
+    SHR
+    LIT 0x4000
+    NOP | JMP rx_check
+rx_stuffed:
+    ADD 0x4000
+    NOP | DELAY 12
+    NOP | JMP rx_bit
+rx_one:
+    TST 0xE000
+    CRC_BIT
+    ADD ONE
+    SWAP
+    SHR
+    OR 0x0080
+    SWAP
+rx_check:
+    CS: NOP | JMP rx_byte
+    NOP | DELAY 4
+    NOP | JMP rx_bit
+rx_byte:
+    SWAP
+    DMEM_WR!
+    LIT 0x0080
+    SWAP
+    NOP
+    NOP | JMP rx_bit
+
+rx_eop:
+    DROP2
+    DROP
+    R>
+    DROP
+    LIT idle
+    >R
+    DMEM_ADDR! RXBUF
+    DMEM_RD@
+    TST 1
+    CC: NOP | JMP do_ack
+    TST 2
+    CS: NOP | JMP do_data
+
+    DMEM_RD@
+    AND 0x7F
+    DMEM_ADDR! V_ADDR
+    DMEM_RD@
+    DMEM_WR! 0
+    XOR
+    NOP | JZ token_ours
+    AND 0
+token_ours:
+    DMEM_ADDR! V_EXPECT
+    DUP
+    DMEM_WR!
+    XOR 0x69
+    ZS: NOP | JMP do_in
+    DROP | RET
+
+do_data:
+    DROP
+    DMEM_ADDR! V_EXPECT
+    DMEM_RD@
+    ZS: DROP | RET
+    XOR 0x2D
+    ZS: NOP | JMP setup
+    XOR 0xCC
+    NOP | JZ ack
+    NOP | RET
+ack:
+    LIT 0xD280
+    NOP | JMP send_hs
+setup:
+    DROP
+    CRC@
+    XOR 0x800D
+    ZS: NOP | JMP setup_ok
+    DROP | RET
+setup_ok:
+    DROP
+    NOP | CALL ack
+    DMEM_ADDR! RXBUF1
+    DMEM_RD@
+    DMEM_RD@
+    XOR 5
+    ZS: NOP | JMP set_address
+    XOR 3
+    ZS: NOP | JMP get_desc
+refuse:
+    DROP
+    AND 0x80
+    LIT 0
+ep0_arm:
+    DMEM_ADDR! V_PTR
+    DMEM_WR!
+    DMEM_WR! | RET
+set_address:
+    DMEM_RD@
+    DMEM_ADDR! V_NEWADDR
+    DMEM_WR!
+    NOP | JMP ep0_arm
+get_desc:
+    DROP
+    DMEM_ADDR! RXBUF4
+    DMEM_RD@
+    XOR 1
+    ZS: NOP | JMP fit_dev
+    XOR 3
+    ZS: NOP | JMP fit_cfg
+    NOP | JMP refuse
+fit_dev:
+    LIT 18
+    NOP | JMP fit
+fit_cfg:
+    ADD D_CFG
+    LIT 25
+fit:
+    DMEM_ADDR! RXBUF7
+    DMEM_RD@
+    DMEM_RD@
+    BITREV
+    OR
+    DUP
+    >R
+    SUB
+    CC: AND 0
+    R>
+    ADD
+    SWAP
+    NOP | CALL ep0_arm
+    DROP | RET
+
+do_in:
+    DROP
+    DMEM_ADDR! RXBUF1
+    DMEM_RD@
+    TST 0x80
+    DROP
+    CS: NOP | JMP in_ep1
+    DMEM_ADDR! V_WACK
+    DMEM_WR! 1
+    DMEM_RD@
+    DMEM_RD@
+    TST 0x80
+    CS: NOP | JMP in_stall
+    SUB 8
+    CC: AND 0
+    ADD 8
+    SWAP
+    DUP
+    DMEM_ADDR!
+    TST 8
+    DROP
+    NOP | JMP send_data
+in_stall:
+    DROP2
+    LIT 0x1E80
+    NOP | JMP send_hs
+in_ep1:
+    DMEM_ADDR! REPORT
+    IN@
+    DMEM_WR!
+    DMEM_RD@
+    ADD 1
+    DMEM_ADDR! V_SEQ
+    DUP
+    DMEM_WR!
+    SHR
+    DROP
+    DMEM_ADDR! REPORT
+    LIT 2
+    NOP | JMP send_data
+
+do_ack:
+    DROP
+    DMEM_ADDR! V_WACK
+    DMEM_RD@
+    ZS: DROP | RET
+    DROP
+    DMEM_RD@
+    DMEM_RD@
+    SUB 8
+    CS: AND 0
+    SWAP
+    ADD 8
+    NOP | CALL ep0_arm
+    DMEM_ADDR! V_NEWADDR
+    DMEM_RD@
+    DMEM_WR! | RET
+
+tx_data:
+    >R
+    DMEM_RD@
+    LIT 8
+    NOP | DELAY 1
+    NOP | CALL tx
+tx_next:
+    DROP
+    R>
+    NOP | DJNZ tx_data
+    CRC@
+    XOR 0xFFFF
+    BITREV
+    LIT 16
+    NOP | CALL tx
+    NOP | JMP tx_eop
+
+send_hs:
+    NOP | CALL tx_open
+    NOP
+    NOP
+tx_eop:
+    DROP2
+    NOP | DELAY 18
+    OUT! OUT_SE0
+    NOP | DELAY 60
+    OUT! OUT_J
+    NOP | DELAY 28
+    OE! 0 | RET
+
+send_data:
+    CS: LIT 0xC380
+    CS: CRC_INIT! 0xEB6B
+    CC: LIT 0x4B80
+    CC: CRC_INIT! 0xEB7A
+    SWAP
+    ADD 1
+    >R
+    LIT tx_next
+    >R
+tx_open:
+    LIT LINES
+    NOP | WAIT DM
+    NOP | DELAY T_TURN
+    OUT! OUT_J
+    OE! 3
+    LIT TX_IDLE
+    SWAP
+    LIT 16
+tx_pad:
+    NOP | DELAY 12
+tx:
+    >R
+    SHR
+    CRC_BIT
+    SWAP
+    CC: AND 0x03FF
+    CC: XOR TX_FLIP
+    CS: ADD ONE
+    DUP
+    OUT!
+    CS: NOP | JMP tx_stuff
+tx_cont:
+    SWAP
+    R>
+    NOP | DJNZ tx_pad
+    NOP | RET
+tx_stuff:
+    XOR TX_FLIP
+    NOP | DELAY 24
+    DUP
+    OUT!
+    NOP | JMP tx_cont

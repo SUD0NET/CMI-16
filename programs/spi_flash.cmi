@@ -1,0 +1,69 @@
+.const MISO 0x0008
+
+start:
+    OUT! 0x0084
+    NOP | DELAY 100
+
+    NOP | SIDE=0/4
+    LIT 0x9F00
+    NOP | CALL spi_xfer
+    DROP
+    DMEM_ADDR! 0
+    LIT 3
+    NOP | CALL spi_read
+    NOP | CALL deselect
+
+    NOP | SIDE=0/4
+    LIT 0x0300
+    NOP | CALL spi_xfer
+    DROP
+    LIT 3
+addr:
+    LIT 0
+    NOP | CALL spi_xfer
+    DROP
+    NOP | DJNZ addr
+    DMEM_ADDR! 16
+    LIT 16
+    NOP | CALL spi_read
+    NOP | CALL deselect
+halt:
+    NOP | JMP halt
+
+deselect:
+    NOP | SIDE=0/1
+    NOP | DELAY 8
+    NOP | SIDE=4/4
+    NOP | DELAY 8
+    NOP | RET
+
+spi_read:
+    LIT 0
+    NOP | CALL spi_xfer
+    DMEM_WR!
+    NOP | DJNZ spi_read
+    NOP | RET
+
+spi_xfer:
+    LIT 8
+    SWAP
+spi_bit:
+    SHL | SIDE=0/1
+    CS: NOP | SIDE=2/2
+    CC: NOP | SIDE=0/2
+    SWAP
+    NOP | DJNZ spi_more
+    NOP
+    IN@
+    TST MISO | SIDE=1/1
+    DROP
+    CS: OR 1
+    NOP | RET
+spi_more:
+    SWAP
+    IN@
+    TST MISO | SIDE=1/1
+    DROP
+    CS: OR 1
+    NOP
+    NOP | JMP spi_bit

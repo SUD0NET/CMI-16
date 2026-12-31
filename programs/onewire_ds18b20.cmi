@@ -1,0 +1,114 @@
+.const DQ_LOW 0x10
+.const DQ_IN 0x1000
+.const T_RSTL 24000
+.const T_PRES 3360
+.const T_RSTH 20640
+.const T_START 144
+.const T_SAMPLE 420
+.const T_REST 2700
+.const T_REC 240
+.const DIV16 0x3D80
+
+start:
+    OUT! 0x0080
+    OE! 0
+    CRC_POLY! 0x3100
+    NOP | CALL ow_reset
+    CS: NOP | JMP absent
+    LIT 0xCC
+    NOP | CALL ow_byte
+    DROP
+    LIT 0x44
+    NOP | CALL ow_byte
+    DROP
+busy:
+    LIT 1
+    SHR
+    DROP
+    NOP | CALL ow_bit
+    CC: NOP | JMP busy
+    NOP | CALL ow_reset
+    CS: NOP | JMP absent
+    LIT 0xCC
+    NOP | CALL ow_byte
+    DROP
+    LIT 0xBE
+    NOP | CALL ow_byte
+    DROP
+    CRC_INIT! 0
+    DMEM_ADDR! 16
+    LIT 9
+rdloop:
+    LIT 0xFF
+    NOP | CALL ow_byte
+    DMEM_WR!
+    NOP | DJNZ rdloop
+    CRC@
+    NOP | JZ crc_ok
+    LIT 0xBADC
+    NOP | JMP finish
+crc_ok:
+    DMEM_ADDR! 16
+    DMEM_RD@
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    SHR
+    DMEM_RD@
+    OR
+    DMEM_ADDR! 1
+    DUP
+    DMEM_WR!
+    I2F
+    LIT DIV16
+    FMUL
+    DMEM_WR!
+    LIT 1
+    NOP | JMP finish
+absent:
+    LIT 0xDEAD
+finish:
+    DMEM_ADDR! 0
+    DMEM_WR!
+halt:
+    NOP | JMP halt
+
+ow_reset:
+    OE! DQ_LOW
+    NOP | DELAY T_RSTL
+    OE! 0
+    NOP | DELAY T_PRES
+    IN@
+    TST DQ_IN
+    DROP
+    NOP | DELAY T_RSTH
+    NOP | RET
+
+ow_bit:
+    OE! DQ_LOW
+    NOP | DELAY T_START
+    CS: OE! 0
+    NOP | DELAY T_SAMPLE
+    IN@
+    TST DQ_IN
+    DROP
+    CRC_BIT
+    NOP | DELAY T_REST
+    OE! 0
+    NOP | DELAY T_REC
+    NOP | RET
+
+ow_byte:
+    LIT 8
+ow_loop:
+    SWAP
+    SHR
+    NOP | CALL ow_bit
+    CS: OR 0x8000
+    SWAP
+    NOP | DJNZ ow_loop
+    NOP | RET

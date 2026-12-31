@@ -1,0 +1,111 @@
+.const SCL_IN 0x0400
+.const SDA_IN 0x0800
+.const LOW_SCL 0x04
+.const LOW_SDA 0x08
+.const LOW_BOTH 0x0C
+.const T_HALF 220
+.const ADDR_W 0x9080
+.const ADDR_R 0x9180
+.const REG_TEMP 0x0080
+.const RD_ACK 0xFF00
+.const RD_NACK 0xFF80
+.const DIV256 0x3B80
+
+start:
+    OUT! 0x0080
+    OE! 0
+    NOP | DELAY T_HALF
+measure:
+    NOP | CALL i2c_start
+    LIT ADDR_W
+    NOP | CALL i2c_xfer
+    DROP
+    CS: NOP | JMP nack
+    LIT REG_TEMP
+    NOP | CALL i2c_xfer
+    DROP
+    CS: NOP | JMP nack
+    NOP | CALL i2c_start
+    LIT ADDR_R
+    NOP | CALL i2c_xfer
+    DROP
+    CS: NOP | JMP nack
+    LIT RD_ACK
+    NOP | CALL i2c_xfer
+    AND 0x01FE
+    SHL
+    SHL
+    SHL
+    SHL
+    SHL
+    SHL
+    SHL
+    LIT RD_NACK
+    NOP | CALL i2c_xfer
+    SHR
+    AND 0x00FF
+    OR
+    NOP | CALL i2c_stop
+    DMEM_ADDR! 1
+    DUP
+    DMEM_WR!
+    I2F
+    LIT DIV256
+    FMUL
+    DMEM_WR!
+    LIT 1
+    NOP | JMP finish
+nack:
+    NOP | CALL i2c_stop
+    LIT 0xEEEE
+finish:
+    DMEM_ADDR! 0
+    DMEM_WR!
+halt:
+    NOP | JMP halt
+
+i2c_start:
+    OE! LOW_SCL
+    NOP | DELAY T_HALF
+    OE! 0
+    LIT SCL_IN
+    NOP | WAIT SCL_IN
+    NOP | DELAY T_HALF
+    OE! LOW_SDA
+    NOP | DELAY T_HALF
+    OE! LOW_BOTH
+    NOP | RET
+
+i2c_stop:
+    OE! LOW_BOTH
+    NOP | DELAY T_HALF
+    OE! LOW_SDA
+    LIT SCL_IN
+    NOP | WAIT SCL_IN
+    NOP | DELAY T_HALF
+    OE! 0
+    NOP | DELAY T_HALF
+    NOP | RET
+
+i2c_xfer:
+    LIT 9
+i2c_bit:
+    SWAP
+    SHL
+    CS: OE! LOW_SCL
+    CC: OE! LOW_BOTH
+    NOP | DELAY T_HALF
+    CS: OE! 0
+    CC: OE! LOW_SDA
+    LIT SCL_IN
+    NOP | WAIT SCL_IN
+    NOP | DELAY T_HALF
+    IN@
+    CS: OE! LOW_SCL
+    CC: OE! LOW_BOTH
+    TST SDA_IN
+    DROP
+    CS: OR 1
+    SWAP
+    NOP | DJNZ i2c_bit
+    NOP | RET

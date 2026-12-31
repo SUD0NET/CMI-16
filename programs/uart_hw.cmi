@@ -1,0 +1,59 @@
+.const BAUD_DIV 417
+
+start:
+    SER_DIV! BAUD_DIV
+    NOP | CALL tx_wait
+    SER_TX! 0x43
+    NOP | CALL tx_wait
+    SER_TX! 0x4D
+    NOP | CALL tx_wait
+    SER_TX! 0x49
+    NOP | CALL tx_wait
+    SER_TX! 0x3E
+main:
+    SER_STAT@
+    TST 1
+    DROP
+    CC: NOP | JMP main
+    SER_RX@
+    DUP
+    SHR
+    SHR
+    SHR
+    SHR
+    NOP | CALL tx_nibble
+    NOP | CALL tx_nibble
+    NOP | CALL tx_wait
+    SER_TX! 0x20
+    NOP | JMP main
+
+tx_wait:
+    SER_STAT@
+    TST 2
+    DROP
+    CC: NOP | JMP tx_wait
+    NOP | RET
+
+tx_nibble:
+    NOP | CALL tx_wait
+    AND 0x000F
+    SHL
+    ADD hex_table
+    NOP | JMP
+hex_table:
+    SER_TX! 0x30 | RET
+    SER_TX! 0x31 | RET
+    SER_TX! 0x32 | RET
+    SER_TX! 0x33 | RET
+    SER_TX! 0x34 | RET
+    SER_TX! 0x35 | RET
+    SER_TX! 0x36 | RET
+    SER_TX! 0x37 | RET
+    SER_TX! 0x38 | RET
+    SER_TX! 0x39 | RET
+    SER_TX! 0x41 | RET
+    SER_TX! 0x42 | RET
+    SER_TX! 0x43 | RET
+    SER_TX! 0x44 | RET
+    SER_TX! 0x45 | RET
+    SER_TX! 0x46 | RET

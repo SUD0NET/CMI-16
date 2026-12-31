@@ -1,0 +1,139 @@
+.const SDIN 0x0008
+.const S1 0
+.const LEVEL 2
+.const K_IN 0x3800
+.const K_OUT 0x4700
+.const B0 0x3D53
+.const B1 0x3DD3
+.const B2 0x3D53
+.const NA1 0x3FA2
+.const NA2 0xBEF0
+.const ALPHA 0x3C80
+.const DECAY 0x3F7C
+
+start:
+    OUT! 0x0080
+    OE! 0
+    DMEM_ADDR! 0
+    DMEM_WR! 0
+    DMEM_WR! 0
+    DMEM_WR! 0
+    LIT 0
+frame:
+    DUP | SIDE=0/7
+    >R
+    LIT 16
+    SWAP
+    NOP | DELAY 1
+    NOP | SIDE=1/1
+    NOP | DELAY 3
+    NOP | CALL i2s_word
+    NOP
+    NOP
+    I2F | SIDE=0/5
+    LIT K_IN
+    FMUL
+    DUP
+    LIT B0
+    FMUL
+    NOP | SIDE=1/1
+    DMEM_ADDR! S1
+    DMEM_RD@
+    FADD
+    DUP
+    >R
+    LIT NA1 | SIDE=0/1
+    FMUL
+    SWAP
+    DUP
+    >R
+    LIT B1
+    FMUL | SIDE=1/1
+    FADD
+    DMEM_RD@
+    FADD
+    DMEM_ADDR! S1
+    NOP | SIDE=0/1
+    DMEM_WR!
+    R>
+    LIT B2
+    FMUL
+    R>
+    DUP
+    NOP | SIDE=1/1
+    >R
+    LIT NA2
+    FMUL
+    FADD
+    DMEM_WR!
+    NOP | SIDE=0/1
+    R>
+    DUP
+    DUP
+    FMUL
+    LIT ALPHA
+    FMUL
+    NOP | SIDE=1/1
+    DMEM_ADDR! LEVEL
+    DMEM_RD@
+    LIT DECAY
+    FMUL
+    NOP
+    FADD | SIDE=0/1
+    DMEM_ADDR! LEVEL
+    DMEM_WR!
+    LIT K_OUT
+    FMUL
+    F2I | SIDE=1/1
+    NOP
+    NOP
+    NOP
+    NOP
+    LIT 10
+idle1:
+    NOP | SIDE=0/1 | DELAY 6
+    NOP | SIDE=1/1 | DELAY 4
+    NOP | DJNZ idle1
+    NOP | SIDE=2/7
+    R>
+    LIT 16
+    SWAP
+    NOP | DELAY 1
+    NOP | SIDE=1/1
+    NOP | DELAY 3
+    NOP | CALL i2s_word
+    DROP
+    NOP
+    NOP | SIDE=0/5
+    NOP | DELAY 5
+    NOP | SIDE=1/1
+    NOP | DELAY 3
+    LIT 13
+idle2:
+    NOP | SIDE=0/1 | DELAY 6
+    NOP | SIDE=1/1 | DELAY 4
+    NOP | DJNZ idle2
+    NOP | SIDE=0/1 | DELAY 6
+    NOP | SIDE=1/1 | DELAY 4
+    NOP | JMP frame
+
+i2s_word:
+    SHL | SIDE=0/1
+    CS: NOP | SIDE=4/4
+    CC: NOP | SIDE=0/4
+    SWAP
+    NOP | DJNZ word_more
+    NOP
+    IN@
+    TST SDIN | SIDE=1/1
+    DROP
+    CS: OR 1
+    NOP | RET
+word_more:
+    SWAP
+    IN@
+    TST SDIN | SIDE=1/1
+    DROP
+    CS: OR 1
+    NOP
+    NOP | JMP i2s_word
