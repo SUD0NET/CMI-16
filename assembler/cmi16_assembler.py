@@ -43,18 +43,47 @@ OPS = {
     "CRC_POLY!":  (0xF, False, 2, True,  0),
     "CRC_INIT!":  (0xF, False, 3, True,  0),
     "IN@":        (0xF, False, 4, False, 0),
-    "SER_TX!":    (0xF, True,  4, True,  0),
     "CRC@":       (0xF, False, 5, False, 0),
-    "SER_DIV!":   (0xF, True,  5, True,  0),
     ">R":         (0xF, False, 6, False, 0),
-    "SER_RX@":    (0xF, True,  6, False, 0),
     "R>":         (0xF, False, 7, False, 0),
-    "SER_STAT@":  (0xF, True,  7, False, 0),
     # SYS Bank 1 (SIDE_MASK = 1): 512x16 data sram & edge timestamp
     "DMEM_ADDR!": (0xF, False, 0, True,  1),
     "DMEM_WR!":   (0xF, False, 1, True,  1),
     "DMEM_RD@":   (0xF, False, 2, False, 1),
     "TS@":        (0xF, False, 3, False, 1),
+    "PINSET!":    (0xF, False, 0, True, 2),
+    "PINCLR!":    (0xF, False, 1, True, 2),
+    "PINTGL!":    (0xF, False, 2, True, 2),
+    "PINMASK!":   (0xF, False, 3, True, 2),
+    "TPERIOD!":   (0xF, False, 4, True, 2),
+    "TFRAC!":     (0xF, False, 5, True, 2),
+    "TSTART!":    (0xF, False, 6, True, 2),
+    "TICK":       (0xF, False, 7, False, 2),
+    "TLATE@":     (0xF, True, 7, False, 2),
+    "TIMEOUT!":   (0xF, False, 0, True, 3),
+    "EDGEMASK!":  (0xF, False, 1, True, 3),
+    "SWAPB":      (0xF, False, 2, False, 3),
+    "OVER":       (0xF, False, 3, False, 3),
+    "CRC_POLYL!": (0xF, False, 4, True, 3),
+    "CRC_INITL!": (0xF, False, 5, True, 3),
+    "CRCL@":      (0xF, False, 6, False, 3),
+    "TIME@":      (0xF, False, 7, False, 3),
+    "XADDR!":     (0xF, False, 0, True, 4),
+    "XPAGE!":     (0xF, False, 1, True, 4),
+    "XRD@":       (0xF, False, 2, False, 4),
+    "XWR!":       (0xF, False, 3, True, 4),
+    "XLOAD":      (0xF, False, 4, True, 4),
+    "MBOX!":      (0xF, False, 5, True, 4),
+    "MBOX@":      (0xF, False, 6, False, 4),
+    "MSTAT@":     (0xF, False, 7, False, 4),
+    "SCFG!":      (0xF, False, 0, True, 5),
+    "SPINS!":     (0xF, False, 1, True, 5),
+    "SPERIOD!":   (0xF, False, 2, True, 5),
+    "SFRAC!":     (0xF, False, 3, True, 5),
+    "SSEND":      (0xF, False, 4, True, 5),
+    "SRECV@":     (0xF, False, 5, False, 5),
+    "SARM":       (0xF, False, 6, True, 5),
+    "SSTAT@":     (0xF, False, 7, False, 5),
 }
 
 FLOWS = {
@@ -63,6 +92,16 @@ FLOWS = {
 }
 
 FLOW_USES_IMM = {2, 3, 4, 5, 6, 7}
+
+def flow_drops_op(flow, has_imm, op_code):
+    return (flow in (3, 4, 6)
+            or (flow in (2, 5, 7) and (not has_imm or op_code == 0)))
+
+def resolve_imm(tok, symbols, loc):
+    value = resolve_symbol(tok, symbols, loc, mask=False)
+    if not -0x8000 <= value <= 0xFFFF:
+        raise SyntaxError(f"{loc}: value '{tok}' does not fit in 16 bits")
+    return value & 0xFFFF
 
 _BIN_OPS = {
     ast.Add: operator.add,
@@ -92,7 +131,11 @@ def _eval_ast(node, symbols, loc):
             raise SyntaxError(f"{loc}: unknown symbol '{node.id}'")
         return symbols[node.id]
     if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
-        return _BIN_OPS[type(node.op)](_eval_ast(node.left, symbols, loc), _eval_ast(node.right, symbols, loc))
+        left, right = _eval_ast(node.left, symbols, loc), _eval_ast(node.right, symbols, loc)
+        try:
+            return _BIN_OPS[type(node.op)](left, right)
+        except (ZeroDivisionError, ValueError, OverflowError) as e:
+            raise SyntaxError(f"{loc}: bad expression ({e})")
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
         return _UNARY_OPS[type(node.op)](_eval_ast(node.operand, symbols, loc))
     raise SyntaxError(f"{loc}: unsupported expression")
@@ -121,17 +164,18 @@ def expand_includes(source_text, base_dir=".", filename="<stdin>", visited=None)
             out_lines.append((f"{filename}:{lineno}", raw))
     return out_lines
 
-def resolve_symbol(tok, symbols, loc):
+def resolve_symbol(tok, symbols, loc, mask=True):
+    keep = 0xFFFF if mask else -1
     tok = tok.strip()
     if tok in symbols:
-        return symbols[tok] & 0xFFFF
+        return symbols[tok] & keep
     try:
-        return int(tok, 0) & 0xFFFF
+        return int(tok, 0) & keep
     except ValueError:
         pass
     try:
         tree = ast.parse(tok, mode="eval")
-        return _eval_ast(tree.body, symbols, loc) & 0xFFFF
+        return _eval_ast(tree.body, symbols, loc) & keep
     except SyntaxError as e:
         if e.msg and loc in e.msg:
             raise
@@ -156,12 +200,21 @@ def assemble(source_text, base_dir=".", max_words=512, filename="<stdin>"):
             name = toks[0]
             if name in symbols:
                 raise SyntaxError(f"{loc}: duplicate symbol '{name}'")
-            symbols[name] = resolve_symbol(toks[1], symbols, loc)
+            symbols[name] = resolve_imm(toks[1], symbols, loc)
+            continue
+
+        if line.lower().startswith(".org "):
+            target = resolve_imm(line[5:], symbols, loc)
+            if target < pc:
+                raise SyntaxError(f"{loc}: .org cannot move backwards")
+            pc = target
             continue
 
         # Label:
         if line.endswith(":"):
             lbl = line[:-1].strip()
+            if not lbl.isidentifier() or lbl.upper() in PREDS:
+                raise SyntaxError(f"{loc}: invalid label '{lbl}'")
             if lbl in symbols:
                 raise SyntaxError(f"{loc}: duplicate label '{lbl}'")
             symbols[lbl] = pc
@@ -178,14 +231,14 @@ def assemble(source_text, base_dir=".", max_words=512, filename="<stdin>"):
             pred = PREDS[p_up]
 
         tokens = head.split()
+        if not tokens:
+            raise SyntaxError(f"{loc}: missing opcode")
         op_str = tokens[0].upper()
         if op_str not in OPS:
             raise SyntaxError(f"{loc}: unknown opcode '{op_str}'")
         op_code, force_len1, s_val, allows_op_imm, s_mask = OPS[op_str]
 
-        op_imm = tokens[1] if len(tokens) > 1 else None
-        if len(tokens) > 2:
-            raise SyntaxError(f"{loc}: unexpected extra tokens '{' '.join(tokens[2:])}'")
+        op_imm = head.split(None, 1)[1].strip() if len(tokens) > 1 else None
         if op_imm is not None and not allows_op_imm:
             raise SyntaxError(f"{loc}: opcode '{op_str}' does not accept an immediate operand")
         if force_len1 and allows_op_imm and op_imm is None:
@@ -195,6 +248,8 @@ def assemble(source_text, base_dir=".", max_words=512, filename="<stdin>"):
         seen_flow, seen_side = False, False
         for mod in parts[1:]:
             m_toks = mod.split()
+            if not m_toks:
+                raise SyntaxError(f"{loc}: empty modifier after '|'")
             m_up = m_toks[0].upper()
             if m_up in FLOWS:
                 if seen_flow:
@@ -231,20 +286,26 @@ def assemble(source_text, base_dir=".", max_words=512, filename="<stdin>"):
         if flow_imm is not None and not force_len1 and op_str != "NOP":
             raise SyntaxError(f"{loc}: '{op_str}' cannot share an immediate word with flow modifier")
 
+        no_imm = force_len1 and not allows_op_imm
+        if no_imm and flow_imm is not None:
+            raise SyntaxError(f"{loc}: '{op_str}' cannot share an immediate word with flow modifier")
         imm_tok = op_imm if op_imm is not None else flow_imm
-        has_imm = force_len1 or (imm_tok is not None)
-        parsed.append((loc, pc, raw.strip(), pred, op_code, flow, s_val, s_mask, has_imm, imm_tok))
+        has_imm = (force_len1 and allows_op_imm) or (imm_tok is not None)
+        if op_str != "NOP" and flow_drops_op(flow, has_imm, op_code):
+            raise SyntaxError(f"{loc}: '{op_str}' would never execute with this flow modifier; split into two instructions")
+        parsed.append((loc, pc, raw.strip(), pred, op_code, flow, s_val, s_mask, has_imm, imm_tok, has_imm or no_imm))
         pc += 2 if has_imm else 1
 
     if pc > max_words:
         raise OverflowError(f"Program size ({pc} words) exceeds {max_words}-word instruction SRAM limit")
 
     words, listing = [], []
-    for loc, pc, raw, pred, op_code, flow, s_val, s_mask, has_imm, imm_tok in parsed:
-        w0 = ((1 if has_imm else 0) << 15) | (pred << 13) | (op_code << 9) | (flow << 6) | (s_val << 3) | s_mask
+    for loc, pc, raw, pred, op_code, flow, s_val, s_mask, has_imm, imm_tok, l_bit in parsed:
+        words.extend([0] * (pc - len(words)))
+        w0 = ((1 if l_bit else 0) << 15) | (pred << 13) | (op_code << 9) | (flow << 6) | (s_val << 3) | s_mask
         words.append(w0)
         if has_imm:
-            w1 = 0 if imm_tok is None else resolve_symbol(imm_tok, symbols, loc)
+            w1 = 0 if imm_tok is None else resolve_imm(imm_tok, symbols, loc)
             words.append(w1)
             listing.append(f"{pc:03X}: {w0:04X} {w1:04X}  ; {raw}")
         else:
@@ -257,17 +318,29 @@ if __name__ == "__main__":
     ap.add_argument("input", help="input .cmi source file")
     ap.add_argument("-o", "--output", help="output .hex file")
     ap.add_argument("--list", action="store_true", help="print listing to stdout")
+    ap.add_argument("--core1", help="second .cmi file; writes a two-core boot image")
     ap.add_argument("--pad512", action="store_true", help="zero-pad .hex output to 512 words")
     args = ap.parse_args()
 
-    abs_in = os.path.abspath(args.input)
-    with open(abs_in) as f:
-        words, listing = assemble(f.read(), base_dir=os.path.dirname(abs_in), filename=os.path.basename(abs_in))
+    def build(path):
+        path = os.path.abspath(path)
+        with open(path) as f:
+            return assemble(f.read(), base_dir=os.path.dirname(path), filename=os.path.basename(path))
+
+    try:
+        words, listing = build(args.input)
+        if args.core1:
+            words1, listing1 = build(args.core1)
+            words = words + [0] * (512 - len(words)) + words1
+            listing += listing1
+    except (SyntaxError, OverflowError, OSError) as e:
+        sys.exit(f"error: {e}")
 
     if args.list or not args.output:
         print("\n".join(listing))
     if args.output:
-        out_words = words + [0] * (512 - len(words)) if args.pad512 else words
+        size = 1024 if args.core1 else 512
+        out_words = words + [0] * (size - len(words)) if args.pad512 or args.core1 else words
         with open(args.output, "w") as f:
             for w in out_words:
                 f.write(f"{w:04x}\n")

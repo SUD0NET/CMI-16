@@ -24,10 +24,12 @@ frame:
     >R
     LIT 16
     SWAP
-    NOP | DELAY 1
-    NOP | SIDE=1/1
     NOP | DELAY 3
+    NOP | SIDE=1/1
+    NOP | DELAY 5
     NOP | CALL i2s_word
+    NOP
+    NOP
     NOP
     NOP
     I2F | SIDE=0/5
@@ -35,86 +37,92 @@ frame:
     FMUL
     DUP
     LIT B0
-    FMUL
-    NOP | SIDE=1/1
+    NOP
+    FMUL | SIDE=1/1
     DMEM_ADDR! S1
     DMEM_RD@
     FADD
     DUP
     >R
+    NOP
     LIT NA1 | SIDE=0/1
     FMUL
     SWAP
     DUP
     >R
     LIT B1
+    NOP
     FMUL | SIDE=1/1
     FADD
     DMEM_RD@
     FADD
     DMEM_ADDR! S1
-    NOP | SIDE=0/1
     DMEM_WR!
+    NOP | SIDE=0/1
     R>
     LIT B2
     FMUL
     R>
     DUP
-    NOP | SIDE=1/1
     >R
-    LIT NA2
+    NOP
+    LIT NA2 | SIDE=1/1
     FMUL
     FADD
     DMEM_WR!
-    NOP | SIDE=0/1
     R>
     DUP
     DUP
-    FMUL
+    FMUL | SIDE=0/1
     LIT ALPHA
     FMUL
-    NOP | SIDE=1/1
     DMEM_ADDR! LEVEL
     DMEM_RD@
-    LIT DECAY
-    FMUL
     NOP
-    FADD | SIDE=0/1
+    LIT DECAY | SIDE=1/1
+    FMUL
+    FADD
     DMEM_ADDR! LEVEL
     DMEM_WR!
-    LIT K_OUT
+    NOP
+    LIT K_OUT | SIDE=0/1
     FMUL
+    NOP
+    NOP
+    NOP
+    NOP
+    NOP
+    NOP
     F2I | SIDE=1/1
-    NOP
-    NOP
-    NOP
-    NOP
+    NOP | DELAY 4
     LIT 10
 idle1:
-    NOP | SIDE=0/1 | DELAY 6
-    NOP | SIDE=1/1 | DELAY 4
+    NOP | SIDE=0/1 | DELAY 8
+    NOP | SIDE=1/1 | DELAY 6
     NOP | DJNZ idle1
     NOP | SIDE=2/7
     R>
     LIT 16
     SWAP
-    NOP | DELAY 1
-    NOP | SIDE=1/1
     NOP | DELAY 3
+    NOP | SIDE=1/1
+    NOP | DELAY 5
     NOP | CALL i2s_word
     DROP
     NOP
+    NOP
+    NOP
     NOP | SIDE=0/5
-    NOP | DELAY 5
+    NOP | DELAY 7
     NOP | SIDE=1/1
-    NOP | DELAY 3
+    NOP | DELAY 5
     LIT 13
 idle2:
-    NOP | SIDE=0/1 | DELAY 6
-    NOP | SIDE=1/1 | DELAY 4
+    NOP | SIDE=0/1 | DELAY 8
+    NOP | SIDE=1/1 | DELAY 6
     NOP | DJNZ idle2
-    NOP | SIDE=0/1 | DELAY 6
-    NOP | SIDE=1/1 | DELAY 4
+    NOP | SIDE=0/1 | DELAY 8
+    NOP | SIDE=1/1 | DELAY 6
     NOP | JMP frame
 
 i2s_word:
@@ -123,7 +131,7 @@ i2s_word:
     CC: NOP | SIDE=0/4
     SWAP
     NOP | DJNZ word_more
-    NOP
+    NOP | DELAY 1
     IN@
     TST SDIN | SIDE=1/1
     DROP
@@ -131,9 +139,10 @@ i2s_word:
     NOP | RET
 word_more:
     SWAP
+    NOP | DELAY 0
     IN@
     TST SDIN | SIDE=1/1
     DROP
     CS: OR 1
-    NOP
+    NOP | DELAY 1
     NOP | JMP i2s_word

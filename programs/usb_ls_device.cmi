@@ -20,12 +20,13 @@
 .const TX_IDLE 0x4280
 .const TX_FLIP 0x4300
 .const ONE 0x2000
-.const T_TURN 40
+.const T_TURN 53
 
 start:
     OUT! OUT_J
     OE! 0
     CRC_POLY! 0x8005
+    TPERIOD! 40
     DMEM_ADDR! 0x100
     DMEM_WR! 0x0112
     DMEM_WR! 0x0110
@@ -64,14 +65,8 @@ unpack:
     SWAP
     DUP
     DMEM_WR!
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
+    SWAPB
+    AND 0x00FF
     DMEM_WR!
     NOP | DJNZ unpack
 
@@ -89,9 +84,9 @@ idle:
     TST DM
     DROP
     CS: NOP | JMP idle
-    NOP | DELAY 60
+    NOP | DELAY 75
     IN@
-    NOP | DELAY 69
+    NOP | DELAY 86
     IN@
     OR
     AND LINES
@@ -104,7 +99,7 @@ sync:
     NOP | WAIT DM
     LIT LINES
     NOP | WAIT DP
-    NOP | DELAY 43
+    NOP | DELAY 54
     IN@
     AND DP
     NOP | JZ sync
@@ -114,9 +109,10 @@ sync:
     LIT 0x0080
     LIT 0x6000
     CRC_INIT! 0xE97F
-    NOP | DELAY 14
+    TSTART! 20
 
 rx_bit:
+    TICK
     IN@
     AND LINES
     ZS: NOP | JMP rx_eop
@@ -135,7 +131,6 @@ rx_bit:
     NOP | JMP rx_check
 rx_stuffed:
     ADD 0x4000
-    NOP | DELAY 12
     NOP | JMP rx_bit
 rx_one:
     TST 0xE000
@@ -147,14 +142,12 @@ rx_one:
     SWAP
 rx_check:
     CS: NOP | JMP rx_byte
-    NOP | DELAY 4
     NOP | JMP rx_bit
 rx_byte:
     SWAP
     DMEM_WR!
     LIT 0x0080
     SWAP
-    NOP
     NOP | JMP rx_bit
 
 rx_eop:
@@ -282,25 +275,6 @@ do_in:
     TST 8
     DROP
     NOP | JMP send_data
-in_stall:
-    DROP2
-    LIT 0x1E80
-    NOP | JMP send_hs
-in_ep1:
-    DMEM_ADDR! REPORT
-    IN@
-    DMEM_WR!
-    DMEM_RD@
-    ADD 1
-    DMEM_ADDR! V_SEQ
-    DUP
-    DMEM_WR!
-    SHR
-    DROP
-    DMEM_ADDR! REPORT
-    LIT 2
-    NOP | JMP send_data
-
 do_ack:
     DROP
     DMEM_ADDR! V_WACK
@@ -335,18 +309,36 @@ tx_next:
     NOP | CALL tx
     NOP | JMP tx_eop
 
+in_stall:
+    DROP2
+    LIT 0x1E80
 send_hs:
     NOP | CALL tx_open
     NOP
     NOP
 tx_eop:
     DROP2
-    NOP | DELAY 18
+    TICK
     OUT! OUT_SE0
-    NOP | DELAY 60
+    TICK
+    TICK
     OUT! OUT_J
-    NOP | DELAY 28
+    TICK
     OE! 0 | RET
+
+in_ep1:
+    DMEM_ADDR! REPORT
+    IN@
+    DMEM_WR!
+    DMEM_RD@
+    ADD 1
+    DMEM_ADDR! V_SEQ
+    DUP
+    DMEM_WR!
+    SHR
+    DROP
+    DMEM_ADDR! REPORT
+    LIT 2
 
 send_data:
     CS: LIT 0xC380
@@ -364,11 +356,11 @@ tx_open:
     NOP | DELAY T_TURN
     OUT! OUT_J
     OE! 3
+    TSTART! 20
     LIT TX_IDLE
     SWAP
     LIT 16
 tx_pad:
-    NOP | DELAY 12
 tx:
     >R
     SHR
@@ -378,6 +370,7 @@ tx:
     CC: XOR TX_FLIP
     CS: ADD ONE
     DUP
+    TICK
     OUT!
     CS: NOP | JMP tx_stuff
 tx_cont:
@@ -387,7 +380,7 @@ tx_cont:
     NOP | RET
 tx_stuff:
     XOR TX_FLIP
-    NOP | DELAY 24
     DUP
+    TICK
     OUT!
     NOP | JMP tx_cont

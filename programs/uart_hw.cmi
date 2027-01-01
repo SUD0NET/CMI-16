@@ -1,21 +1,34 @@
-.const BAUD_DIV 417
+.const PINS 0x0034
+.const CFG 0x8809
+.const BIT 520
+.const BIT_FRAC 0xD555
+.const SAMPLE 781
 
 start:
-    SER_DIV! BAUD_DIV
-    NOP | CALL tx_wait
-    SER_TX! 0x43
-    NOP | CALL tx_wait
-    SER_TX! 0x4D
-    NOP | CALL tx_wait
-    SER_TX! 0x49
-    NOP | CALL tx_wait
-    SER_TX! 0x3E
+    PINSET! 0x0010
+    SPINS! PINS
+    SCFG! CFG
+    SPERIOD! BIT
+    SFRAC! BIT_FRAC
+    SARM SAMPLE
+    LIT 0x43
+    NOP | CALL tx
+    LIT 0x4D
+    NOP | CALL tx
+    LIT 0x49
+    NOP | CALL tx
+    LIT 0x3E
+    NOP | CALL tx
 main:
-    SER_STAT@
+    SSTAT@
     TST 1
     DROP
     CC: NOP | JMP main
-    SER_RX@
+    SRECV@
+    TST 0x0100
+    CC: DROP
+    CC: NOP | JMP main
+    AND 0x00FF
     DUP
     SHR
     SHR
@@ -23,37 +36,23 @@ main:
     SHR
     NOP | CALL tx_nibble
     NOP | CALL tx_nibble
-    NOP | CALL tx_wait
-    SER_TX! 0x20
+    LIT 0x20
+    NOP | CALL tx
     NOP | JMP main
 
+tx_nibble:
+    AND 0x000F
+    DUP
+    SUB 10
+    DROP
+    CC: ADD 7
+    ADD 0x30
+tx:
+    SHL
+    OR 0x0200
 tx_wait:
-    SER_STAT@
+    SSTAT@
     TST 2
     DROP
     CC: NOP | JMP tx_wait
-    NOP | RET
-
-tx_nibble:
-    NOP | CALL tx_wait
-    AND 0x000F
-    SHL
-    ADD hex_table
-    NOP | JMP
-hex_table:
-    SER_TX! 0x30 | RET
-    SER_TX! 0x31 | RET
-    SER_TX! 0x32 | RET
-    SER_TX! 0x33 | RET
-    SER_TX! 0x34 | RET
-    SER_TX! 0x35 | RET
-    SER_TX! 0x36 | RET
-    SER_TX! 0x37 | RET
-    SER_TX! 0x38 | RET
-    SER_TX! 0x39 | RET
-    SER_TX! 0x41 | RET
-    SER_TX! 0x42 | RET
-    SER_TX! 0x43 | RET
-    SER_TX! 0x44 | RET
-    SER_TX! 0x45 | RET
-    SER_TX! 0x46 | RET
+    SSEND | RET

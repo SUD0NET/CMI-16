@@ -3,7 +3,7 @@
 .const LOW_SCL 0x04
 .const LOW_SDA 0x08
 .const LOW_BOTH 0x0C
-.const T_HALF 220
+.const T_HALF 275
 .const ADDR_W 0x9080
 .const ADDR_R 0x9180
 .const REG_TEMP 0x0080

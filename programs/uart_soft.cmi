@@ -1,9 +1,9 @@
 .const RX_MASK 0x0008
 .const TX_HI 0x0090
 .const TX_LO 0x0080
-.const RX_FIRST 619
-.const RX_GAP 405
-.const TX_GAP 406
+.const RX_FIRST 776
+.const RX_GAP 510
+.const TX_GAP 510
 
 start:
     OUT! TX_HI
@@ -25,6 +25,8 @@ line:
     NOP | JMP line
 bad:
     DROP
+    LIT RX_MASK
+    NOP | WAIT RX_MASK
     NOP | JMP line
 reply:
     DROP
@@ -70,14 +72,7 @@ rx_bit:
     SWAP
     NOP | DELAY RX_GAP
     NOP | DJNZ rx_bit
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
-    SHR
+    SWAPB
     IN@
     TST RX_MASK
     DROP | RET

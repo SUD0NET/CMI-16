@@ -1,12 +1,12 @@
 .const DQ_LOW 0x10
 .const DQ_IN 0x1000
-.const T_RSTL 24000
-.const T_PRES 3360
-.const T_RSTH 20640
-.const T_START 144
-.const T_SAMPLE 420
-.const T_REST 2700
-.const T_REC 240
+.const T_RSTL 30000
+.const T_PRES 4200
+.const T_RSTH 25800
+.const T_START 180
+.const T_SAMPLE 525
+.const T_REST 3375
+.const T_REC 300
 .const DIV16 0x3D80
 
 start:

@@ -19,7 +19,7 @@
 // and writes don't change it. After a set address command, the word is on uo_out
 // after the third rising edge of clk, counting the one that samples the command.
 
-module tt_um_cmos5l_sram_demo (
+module tt_um_cmi16 (
     input  wire [7:0] ui_in,    // Dedicated inputs
     output wire [7:0] uo_out,   // Dedicated outputs
     input  wire [7:0] uio_in,   // IOs: Input path
