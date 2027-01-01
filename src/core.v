@@ -31,6 +31,7 @@ module core (
   reg [15:0] ds [0:11];   // dstack, ds[0] is top
   reg [15:0] rs [0:11];   // rstack
   reg        c, wrote;
+  reg        has_imm;      // execute with imm on i_data
 
   reg [15:0] sync1, sync2;
   always @(posedge clk) begin
@@ -67,21 +68,53 @@ module core (
 
   // exec
   wire [15:0] a = ds[0], b = ds[1];
-  wire [15:0] x = wide ? i_data : a;        // right operand / SYS value
-  wire [15:0] l = wide ? a : b;             // left operand
+  wire [15:0] x = has_imm ? i_data : a;     // right operand / SYS value
+  wire [15:0] l = has_imm ? a : b;          // left operand
   wire [1:0]  binpop = wide ? 2'd1 : 2'd2;
-  wire [16:0] sum = {1'b0, l} + {1'b0, x};
-  wire [16:0] dif = {1'b0, l} - {1'b0, x};
+  // Parallel-prefix adder and subtractor. Neither waits for the opcode, which
+  // only picks between the results at the end.
+  wire [15:0] ap0 = l ^ x;
+  wire [15:0] ag0 = (l & x) | {15'd0, ap0[0] & 1'b0};
+  wire [15:0] ag1 = ag0 | (ap0 & {ag0[14:0], 1'b0});
+  wire [15:0] ap1 = ap0 & {ap0[14:0], 1'b1};
+  wire [15:0] ag2 = ag1 | (ap1 & {ag1[13:0], 2'b0});
+  wire [15:0] ap2 = ap1 & {ap1[13:0], 2'b11};
+  wire [15:0] ag3 = ag2 | (ap2 & {ag2[11:0], 4'b0});
+  wire [15:0] ap3 = ap2 & {ap2[11:0], 4'hF};
+  wire [15:0] ag4 = ag3 | (ap3 & {ag3[7:0], 8'b0});
+  wire [15:0] ar  = ap0 ^ {ag4[14:0], 1'b0};
+  wire [15:0] sp0 = l ^ ~x;
+  wire [15:0] sg0 = (l & ~x) | {15'd0, sp0[0] & 1'b1};
+  wire [15:0] sg1 = sg0 | (sp0 & {sg0[14:0], 1'b0});
+  wire [15:0] sp1 = sp0 & {sp0[14:0], 1'b1};
+  wire [15:0] sg2 = sg1 | (sp1 & {sg1[13:0], 2'b0});
+  wire [15:0] sp2 = sp1 & {sp1[13:0], 2'b11};
+  wire [15:0] sg3 = sg2 | (sp2 & {sg2[11:0], 4'b0});
+  wire [15:0] sp3 = sp2 & {sp2[11:0], 4'hF};
+  wire [15:0] sg4 = sg3 | (sp3 & {sg3[7:0], 8'b0});
+  wire [15:0] sr  = sp0 ^ {sg4[14:0], 1'b1};
+  wire        add_carry = ag4[15];
+  wire        sub_borrow = ~sg4[15];
+
+  wire [15:0] brev;
+  genvar g;
+  generate for (g = 0; g < 16; g = g + 1) begin : rev
+    assign brev[g] = a[15-g];
+  end endgenerate
+
+  localparam R_ADD = 0,  R_SUB = 1,  R_AND = 2,   R_OR = 3,   R_XOR = 4,  R_SHL = 5;
+  localparam R_SHR = 6,  R_CMP = 7,  R_DUP = 8,   R_BREV = 9, R_B = 10,   R_LIT = 11;
+  localparam R_DEC = 12, R_PIN = 13, R_RS = 14,   R_DMEM = 15, R_SWAPB = 16;
+  reg [16:0] rsel;               // one-hot: where new top comes from
 
   reg [1:0]  npop, npush;
-  reg [15:0] v0, v1;                        // new top, new second
+  reg [15:0] v1;                        // new second
   reg        rpop, rpush, nc, nwrote, dwe, waiting;
   reg [15:0] rval, nstall, nout;
   reg [7:0]  noe, nptr, npc;
-  integer    k;
 
   always @* begin
-    npop = 0; npush = 0; v0 = 0; v1 = 0; rpop = 0; rpush = 0; rval = 0;
+    npop = 0; npush = 0; rsel = 0; v1 = 0; rpop = 0; rpush = 0; rval = 0;
     nc = c; nwrote = 0; dwe = 0; waiting = 0; nstall = 0;
     nout = pins_out; noe = pins_oe; nptr = dptr;
     npc = pc + (wide ? 8'd2 : 8'd1);
@@ -91,33 +124,31 @@ module core (
       if (op != 4'hF) nout[2:0] = (pins_out[2:0] & ~bank) | (sval & bank);
 
       if (!op_skipped) case (op)
-        4'h0: if (wide) begin npush = 1; v0 = i_data; end                 // LIT
-        4'h1: begin npop = binpop; npush = 1; v0 = sum[15:0]; nc = sum[16]; end
-        4'h2: begin npop = binpop; npush = 1; v0 = dif[15:0]; nc = dif[16]; end
-        4'h3: begin npop = binpop; npush = 1; v0 = l & x; end
-        4'h4: begin npop = binpop; npush = 1; v0 = l | x; end
-        4'h5: begin npop = binpop; npush = 1; v0 = l ^ x; end
-        4'h6: begin npop = 1; npush = 1; v0 = {a[14:0], len & c}; nc = a[15]; end
-        4'h7: begin npop = 1; npush = 1; v0 = {len & c, a[15:1]}; nc = a[0]; end
+        4'h0: if (wide) begin npush = 1; rsel[R_LIT] = 1; end             // LIT
+        4'h1: begin npop = binpop; npush = 1; rsel[R_ADD] = 1; nc = add_carry; end
+        4'h2: begin npop = binpop; npush = 1; rsel[R_SUB] = 1; nc = sub_borrow; end
+        4'h3: begin npop = binpop; npush = 1; rsel[R_AND] = 1; end
+        4'h4: begin npop = binpop; npush = 1; rsel[R_OR] = 1; end
+        4'h5: begin npop = binpop; npush = 1; rsel[R_XOR] = 1; end
+        4'h6: begin npop = 1; npush = 1; rsel[R_SHL] = 1; nc = a[15]; end
+        4'h7: begin npop = 1; npush = 1; rsel[R_SHR] = 1; nc = a[0]; end
         4'h8: if (len) nc = |(a & i_data);                                // TST
-              else begin npop = 2; npush = 1; v0 = {16{a == b}}; end      // CMP
-        4'h9: begin npush = 1; v0 = len ? a & i_data : a; end             // DUP
+              else begin npop = 2; npush = 1; rsel[R_CMP] = 1; end        // CMP
+        4'h9: begin npush = 1; rsel[R_DUP] = 1; end                       // DUP
         4'hA: npop = len ? 2'd2 : 2'd1;                                   // DROP
-        4'hB: if (len) begin                                              // BITREV
-                npop = 1; npush = 1;
-                for (k = 0; k < 16; k = k + 1) v0[k] = a[15-k];
-              end else begin npop = 2; npush = 2; v0 = b; v1 = a; end     // SWAP
+        4'hB: if (len) begin npop = 1; npush = 1; rsel[R_BREV] = 1; end   // BITREV
+              else begin npop = 2; npush = 2; rsel[R_B] = 1; v1 = a; end  // SWAP
         4'hF: case ({bank, sval})
           {3'd0, 3'd0}: begin if (!wide) npop = 1; nout = x; end                    // OUT!
           {3'd0, 3'd1}: begin if (!wide) npop = 1; noe = x[7:0]; end                // OE!
-          {3'd0, 3'd4}: if (!len) begin npush = 1; v0 = sync2; end                  // IN@
+          {3'd0, 3'd4}: if (!len) begin npush = 1; rsel[R_PIN] = 1; end             // IN@
           {3'd0, 3'd6}: begin npop = 1; rpush = 1; rval = a; end                    // >R
-          {3'd0, 3'd7}: begin npush = 1; v0 = rs[0]; rpop = 1; end                  // R>
+          {3'd0, 3'd7}: begin npush = 1; rsel[R_RS] = 1; rpop = 1; end              // R>
           {3'd1, 3'd0}: begin if (!wide) npop = 1; nptr = x[7:0]; end               // DMEM_ADDR!
           {3'd1, 3'd1}: begin if (!wide) npop = 1; dwe = 1; nwrote = 1; nptr = dptr + 8'd1; end
-          {3'd1, 3'd2}: if (!wide) begin npush = 1; v0 = d_rdata; nptr = dptr + 8'd1; end
-          {3'd3, 3'd2}: begin npop = 1; npush = 1; v0 = {a[7:0], a[15:8]}; end      // SWAPB
-          {3'd3, 3'd3}: begin npush = 1; v0 = b; end                                // OVER
+          {3'd1, 3'd2}: if (!wide) begin npush = 1; rsel[R_DMEM] = 1; nptr = dptr + 8'd1; end
+          {3'd3, 3'd2}: begin npop = 1; npush = 1; rsel[R_SWAPB] = 1; end           // SWAPB
+          {3'd3, 3'd3}: begin npush = 1; rsel[R_B] = 1; end                         // OVER
           default: ;
         endcase
         default: ;
@@ -135,7 +166,7 @@ module core (
         end
         3'd4: begin                                                       // DJNZ
           npop = 1;
-          if (a != 16'd1) begin npush = 1; v0 = a - 16'd1; npc = wide ? i_data[7:0] : rs[0][7:0]; end
+          if (a != 16'd1) begin npush = 1; rsel[R_DEC] = 1; npc = wide ? i_data[7:0] : rs[0][7:0]; end
           else if (!wide) rpop = 1;
         end
         3'd5: begin                                                       // CALL
@@ -151,6 +182,25 @@ module core (
     end
   end
 
+  wire [15:0] v0 =
+      ({16{rsel[R_ADD]}}   & ar) |
+      ({16{rsel[R_SUB]}}   & sr) |
+      ({16{rsel[R_AND]}}   & (l & x)) |
+      ({16{rsel[R_OR]}}    & (l | x)) |
+      ({16{rsel[R_XOR]}}   & (l ^ x)) |
+      ({16{rsel[R_SHL]}}   & {a[14:0], len & c}) |
+      ({16{rsel[R_SHR]}}   & {len & c, a[15:1]}) |
+      ({16{rsel[R_CMP]}}   & {16{a == b}}) |
+      ({16{rsel[R_DUP]}}   & (len ? a & i_data : a)) |
+      ({16{rsel[R_BREV]}}  & brev) |
+      ({16{rsel[R_B]}}     & b) |
+      ({16{rsel[R_LIT]}}   & i_data) |
+      ({16{rsel[R_DEC]}}   & (a - 16'd1)) |
+      ({16{rsel[R_PIN]}}   & sync2) |
+      ({16{rsel[R_RS]}}    & rs[0]) |
+      ({16{rsel[R_DMEM]}}  & d_rdata) |
+      ({16{rsel[R_SWAPB]}} & {a[7:0], a[15:8]});
+
   // SRAMs are given next address, so data is on following cycle
   assign i_addr  = !run || state == S_PRIME ? 8'd0 :
                    state == S_EX && wide    ? pc + 8'd1 :
@@ -159,11 +209,15 @@ module core (
   assign d_we    = run && dwe;
   assign d_addr  = dwe ? dptr : nptr;
   assign d_wdata = x;
+  
+  wire down1 = npop == 2'd0 && npush == 2'd1;
+  wire up1   = (npop == 2'd1 && npush == 2'd0) || (npop == 2'd2 && npush == 2'd1);
+  wire up2   = npop == 2'd2 && npush == 2'd0;
 
   integer i;
   always @(posedge clk) begin
     if (!run) begin
-      state <= S_PRIME; pc <= 0; dptr <= 0; ir <= 0; stall <= 0; c <= 0; wrote <= 0;
+      state <= S_PRIME; pc <= 0; dptr <= 0; ir <= 0; stall <= 0; c <= 0; has_imm <= 0; wrote <= 0;
       pins_out <= 16'h0080; pins_oe <= 0;
       for (i = 0; i < 12; i = i + 1) begin ds[i] <= 0; rs[i] <= 0; end
     end else if (state == S_PRIME) begin
@@ -171,13 +225,22 @@ module core (
     end else begin
       c <= nc; wrote <= nwrote; dptr <= nptr; pins_out <= nout; pins_oe <= noe;
 
-      for (i = 0; i < 12; i = i + 1) begin
-        if (npush != 0 && i == 0)      ds[i] <= v0;
-        else if (npush == 2 && i == 1) ds[i] <= v1;
-        else if (i + {30'd0, npop} >= {30'd0, npush} && i + {30'd0, npop} - {30'd0, npush} < 12)
-          ds[i] <= ds[i + {30'd0, npop} - {30'd0, npush}];
-        else ds[i] <= 0;
+      // stack moves by npop, npush places
+      if (npush != 2'd0) ds[0] <= v0;
+      else if (npop == 2'd1) ds[0] <= ds[1];
+      else if (npop == 2'd2) ds[0] <= ds[2];
+      if (npush == 2'd2) ds[1] <= v1;
+      else if (down1) ds[1] <= ds[0];
+      else if (up1) ds[1] <= ds[2];
+      else if (up2) ds[1] <= ds[3];
+      for (i = 2; i < 10; i = i + 1) begin
+        if (down1) ds[i] <= ds[i-1];
+        else if (up1) ds[i] <= ds[i+1];
+        else if (up2) ds[i] <= ds[i+2];
       end
+      if (down1) begin ds[10] <= ds[9]; ds[11] <= ds[10]; end
+      else if (up1) begin ds[10] <= ds[11]; ds[11] <= 16'd0; end
+      else if (up2) begin ds[10] <= 16'd0; ds[11] <= 16'd0; end
 
       if (rpush && !rpop) begin
         rs[0] <= rval;
@@ -193,9 +256,11 @@ module core (
         if (stall == 16'd1) state <= S_EX;
       end else if ((state == S_EX && wide) || hazard) begin
         ir <= i_data;
+        has_imm <= wide;
         state <= S_IMM;
       end else if (!waiting) begin
         pc <= npc;
+        has_imm <= 0;
         stall <= nstall;
         state <= (nstall != 0) ? S_STALL : S_EX;
       end

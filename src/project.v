@@ -9,7 +9,7 @@
 // (\)_/  o o  \_(/)   Ferris Labs - CMI/16
 //    \_   w   _/
 //   ///'-----'\\\
-//	 \\\ 	   ///
+//   \\\       ///
 // One core, 256-word I-SRAM, 256-word D-SRAM.
 // Boot via ui[0] (sampled 1st cycle post-reset):
 // 0: SPI mode 0 @ clk/2 (cs=uio[0], mosi=uio[1], miso=uio[2], sck=uio[3]; uio[6]=1)
@@ -29,7 +29,7 @@ module tt_um_cmi16 (
 );
 
   // boot sel
-  localparam FLASH_BITS = 13'd4128;		// 32 command/address bits + 256 * 16 data bits
+  localparam FLASH_BITS = 13'd4128;   // 32 command/address bits + 256 * 16 data bits
 
   reg [2:0]  s0, s1;
   reg started, host, sck_q, loading, loaded, run, load_we;
@@ -40,8 +40,8 @@ module tt_um_cmi16 (
   reg [7:0]  load_addr;
 
   wire sel = s1[0], sck = s1[1], sdi = s1[2];
-  wire fmiso = uio_in[2];					// sck times this, so no synchroniser
-  wire fmosi = fbit == 13'd6 || fbit == 13'd7;	// command 0x03, address 0
+  wire fmiso = uio_in[2];             // sck times this, so no synchroniser
+  wire fmosi = fbit == 13'd6 || fbit == 13'd7;   // command 0x03, address 0
 
   always @(posedge clk) begin
     s0 <= ui_in[2:0];
@@ -70,10 +70,10 @@ module tt_um_cmi16 (
         loaded <= 1;
       end
     end else if (fcs_n) begin
-      if (fbit == 0) fcs_n <= 0;	// select flash
-      else loaded <= 1;		// last word written
+      if (fbit == 0) fcs_n <= 0;      // select flash
+      else loaded <= 1;               // last word written
     end else if (!fsck) begin
-      fsck <= 1;				// rising edge: flash takes mosi, we take miso
+      fsck <= 1;                      // rising edge: flash takes mosi, we take miso
       if (fbit >= 13'd32) begin
         shreg <= {shreg[14:0], fmiso};
         nbits <= nbits + 4'd1;
