@@ -8,7 +8,9 @@
 // 16-bit stack CPU with side-set and predication.
 // One word takes one cycle, two words take two (duh).
 // SYS instructions: OUT! OE! IN@ >R R> DMEM_ADDR! DMEM_WR! DMEM_RD@ SWAPB OVER
-// Everything else (float, CRC, timers, shifter, etc.) is NOP.
+//                   CRC_POLY! CRC_INIT! CRC@ CRC_POLYL! CRC_INITL! CRCL@
+// CRC ops (see crc.v): CRC_BIT CRC_BYTE
+// Everything else (float, timers, shifter, etc.) is NOP.
 
 module core (
     input  wire        clk,
@@ -105,7 +107,8 @@ module core (
   localparam R_ADD = 0,  R_SUB = 1,  R_AND = 2,   R_OR = 3,   R_XOR = 4,  R_SHL = 5;
   localparam R_SHR = 6,  R_CMP = 7,  R_DUP = 8,   R_BREV = 9, R_B = 10,   R_LIT = 11;
   localparam R_DEC = 12, R_PIN = 13, R_RS = 14,   R_DMEM = 15, R_SWAPB = 16;
-  reg [16:0] rsel;               // one-hot: where new top comes from
+  localparam R_CRC = 17, R_CRCL = 18;
+  reg [18:0] rsel;               // one-hot: where new top comes from
 
   reg [1:0]  npop, npush;
   reg [15:0] v1;                        // new second
@@ -113,11 +116,21 @@ module core (
   reg [15:0] rval, nstall, nout;
   reg [7:0]  noe;
   reg [8:0]  nptr, npc;
+  // CRC unit commands, raised by decoder below
+  reg         set_poly, set_init, set_polyl, set_initl, crc_do_bit, crc_do_byte;
+  wire [31:0] crc;
+
+  crc crc_unit (
+      .clk(clk), .run(run),
+      .set_poly(set_poly), .set_init(set_init), .set_polyl(set_polyl), .set_initl(set_initl),
+      .do_bit(crc_do_bit), .do_byte(crc_do_byte),
+      .wdata(x), .bit_in(c), .byte_in(a[7:0]), .crc(crc));
 
   always @* begin
     npop = 0; npush = 0; rsel = 0; v1 = 0; rpop = 0; rpush = 0; rval = 0;
     nc = c; nwrote = 0; dwe = 0; waiting = 0; nstall = 0;
     nout = pins_out; noe = pins_oe; nptr = dptr;
+    set_poly = 0; set_init = 0; set_polyl = 0; set_initl = 0; crc_do_bit = 0; crc_do_byte = 0;
     npc = pc + (wide ? 9'd2 : 9'd1);
 
     if (go) begin
@@ -139,7 +152,11 @@ module core (
         4'hA: npop = len ? 2'd2 : 2'd1;                                   // DROP
         4'hB: if (len) begin npop = 1; npush = 1; rsel[R_BREV] = 1; end   // BITREV
               else begin npop = 2; npush = 2; rsel[R_B] = 1; v1 = a; end  // SWAP
+        4'hE: if (len) crc_do_byte = 1; else crc_do_bit = 1;              // CRC_BYTE CRC_BIT
         4'hF: case ({bank, sval})
+          {3'd0, 3'd2}: begin if (!wide) npop = 1; set_poly = 1; end                // CRC_POLY!
+          {3'd0, 3'd3}: begin if (!wide) npop = 1; set_init = 1; end                // CRC_INIT!
+          {3'd0, 3'd5}: if (!len) begin npush = 1; rsel[R_CRC] = 1; end             // CRC@
           {3'd0, 3'd0}: begin if (!wide) npop = 1; nout = x; end                    // OUT!
           {3'd0, 3'd1}: begin if (!wide) npop = 1; noe = x[7:0]; end                // OE!
           {3'd0, 3'd4}: if (!len) begin npush = 1; rsel[R_PIN] = 1; end             // IN@
@@ -150,6 +167,9 @@ module core (
           {3'd1, 3'd2}: if (!wide) begin npush = 1; rsel[R_DMEM] = 1; nptr = dptr + 9'd1; end
           {3'd3, 3'd2}: begin npop = 1; npush = 1; rsel[R_SWAPB] = 1; end           // SWAPB
           {3'd3, 3'd3}: begin npush = 1; rsel[R_B] = 1; end                         // OVER
+          {3'd3, 3'd4}: begin if (!wide) npop = 1; set_polyl = 1; end               // CRC_POLYL!
+          {3'd3, 3'd5}: begin if (!wide) npop = 1; set_initl = 1; end               // CRC_INITL!
+          {3'd3, 3'd6}: begin npush = 1; rsel[R_CRCL] = 1; end                      // CRCL@
           default: ;
         endcase
         default: ;
@@ -200,7 +220,9 @@ module core (
       ({16{rsel[R_PIN]}}   & sync2) |
       ({16{rsel[R_RS]}}    & rs[0]) |
       ({16{rsel[R_DMEM]}}  & d_rdata) |
-      ({16{rsel[R_SWAPB]}} & {a[7:0], a[15:8]});
+      ({16{rsel[R_SWAPB]}} & {a[7:0], a[15:8]}) |
+      ({16{rsel[R_CRC]}}   & crc[31:16]) |
+      ({16{rsel[R_CRCL]}}  & crc[15:0]);
 
   // SRAMs are given next address, so data is on following cycle
   assign i_addr  = !run || state == S_PRIME ? 9'd0 :
