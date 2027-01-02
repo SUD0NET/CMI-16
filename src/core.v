@@ -16,9 +16,9 @@ module core (
     input  wire [15:0] pins_in,  // {uio_in, ui_in}
     output reg  [15:0] pins_out, // {uio_out, uo_out}
     output reg  [7:0]  pins_oe,
-    output wire [7:0]  i_addr,   // instruction SRAM
+    output wire [8:0]  i_addr,   // instruction SRAM
     input  wire [15:0] i_data,
-    output wire [7:0]  d_addr,   // data SRAM
+    output wire [8:0]  d_addr,   // data SRAM
     output wire        d_we,
     output wire [15:0] d_wdata,
     input  wire [15:0] d_rdata
@@ -26,7 +26,7 @@ module core (
   localparam S_PRIME = 2'd0, S_EX = 2'd1, S_IMM = 2'd2, S_STALL = 2'd3;
 
   reg [1:0]  state;
-  reg [7:0]  pc, dptr;
+  reg [8:0]  pc, dptr;
   reg [15:0] ir, stall;
   reg [15:0] ds [0:11];   // dstack, ds[0] is top
   reg [15:0] rs [0:11];   // rstack
@@ -71,7 +71,7 @@ module core (
   wire [15:0] x = has_imm ? i_data : a;     // right operand / SYS value
   wire [15:0] l = has_imm ? a : b;          // left operand
   wire [1:0]  binpop = wide ? 2'd1 : 2'd2;
-  // Parallel-prefix adder and subtractor. Neither waits for the opcode, which
+  // Parallel-prefix adder and subtractor. Neither waits for op, which
   // only picks between the results at the end.
   wire [15:0] ap0 = l ^ x;
   wire [15:0] ag0 = (l & x) | {15'd0, ap0[0] & 1'b0};
@@ -111,13 +111,14 @@ module core (
   reg [15:0] v1;                        // new second
   reg        rpop, rpush, nc, nwrote, dwe, waiting;
   reg [15:0] rval, nstall, nout;
-  reg [7:0]  noe, nptr, npc;
+  reg [7:0]  noe;
+  reg [8:0]  nptr, npc;
 
   always @* begin
     npop = 0; npush = 0; rsel = 0; v1 = 0; rpop = 0; rpush = 0; rval = 0;
     nc = c; nwrote = 0; dwe = 0; waiting = 0; nstall = 0;
     nout = pins_out; noe = pins_oe; nptr = dptr;
-    npc = pc + (wide ? 8'd2 : 8'd1);
+    npc = pc + (wide ? 9'd2 : 9'd1);
 
     if (go) begin
       // side-set reaches uo[2:0]
@@ -144,9 +145,9 @@ module core (
           {3'd0, 3'd4}: if (!len) begin npush = 1; rsel[R_PIN] = 1; end             // IN@
           {3'd0, 3'd6}: begin npop = 1; rpush = 1; rval = a; end                    // >R
           {3'd0, 3'd7}: begin npush = 1; rsel[R_RS] = 1; rpop = 1; end              // R>
-          {3'd1, 3'd0}: begin if (!wide) npop = 1; nptr = x[7:0]; end               // DMEM_ADDR!
-          {3'd1, 3'd1}: begin if (!wide) npop = 1; dwe = 1; nwrote = 1; nptr = dptr + 8'd1; end
-          {3'd1, 3'd2}: if (!wide) begin npush = 1; rsel[R_DMEM] = 1; nptr = dptr + 8'd1; end
+          {3'd1, 3'd0}: begin if (!wide) npop = 1; nptr = x[8:0]; end               // DMEM_ADDR!
+          {3'd1, 3'd1}: begin if (!wide) npop = 1; dwe = 1; nwrote = 1; nptr = dptr + 9'd1; end
+          {3'd1, 3'd2}: if (!wide) begin npush = 1; rsel[R_DMEM] = 1; nptr = dptr + 9'd1; end
           {3'd3, 3'd2}: begin npop = 1; npush = 1; rsel[R_SWAPB] = 1; end           // SWAPB
           {3'd3, 3'd3}: begin npush = 1; rsel[R_B] = 1; end                         // OVER
           default: ;
@@ -156,22 +157,22 @@ module core (
 
       case (flow)
         3'd1: begin                                                       // RET
-          npc = rpush ? rval[7:0] : rs[0][7:0];
+          npc = rpush ? rval[8:0] : rs[0][8:0];
           rpop = !rpush; rpush = 0;
         end
-        3'd2: begin if (!wide) npop = 1; npc = x[7:0]; end                // JMP
+        3'd2: begin if (!wide) npop = 1; npc = x[8:0]; end                // JMP
         3'd3: begin                                                       // JZ
           npop = binpop;
-          if (a == 16'd0) npc = wide ? i_data[7:0] : b[7:0];
+          if (a == 16'd0) npc = wide ? i_data[8:0] : b[8:0];
         end
         3'd4: begin                                                       // DJNZ
           npop = 1;
-          if (a != 16'd1) begin npush = 1; rsel[R_DEC] = 1; npc = wide ? i_data[7:0] : rs[0][7:0]; end
+          if (a != 16'd1) begin npush = 1; rsel[R_DEC] = 1; npc = wide ? i_data[8:0] : rs[0][8:0]; end
           else if (!wide) rpop = 1;
         end
         3'd5: begin                                                       // CALL
           if (!wide) npop = 1;
-          rpush = 1; rval = {8'd0, npc}; npc = x[7:0];
+          rpush = 1; rval = {7'd0, npc}; npc = x[8:0];
         end
         3'd6:                                                             // WAIT
           if (|((sync2 ^ (wide ? i_data : b)) & a)) begin waiting = 1; npc = pc; end
@@ -202,10 +203,10 @@ module core (
       ({16{rsel[R_SWAPB]}} & {a[7:0], a[15:8]});
 
   // SRAMs are given next address, so data is on following cycle
-  assign i_addr  = !run || state == S_PRIME ? 8'd0 :
-                   state == S_EX && wide    ? pc + 8'd1 :
+  assign i_addr  = !run || state == S_PRIME ? 9'd0 :
+                   state == S_EX && wide    ? pc + 9'd1 :
                    state == S_STALL         ? pc :
-                   hazard || waiting        ? (wide ? pc + 8'd1 : pc) : npc;
+                   hazard || waiting        ? (wide ? pc + 9'd1 : pc) : npc;
   assign d_we    = run && dwe;
   assign d_addr  = dwe ? dptr : nptr;
   assign d_wdata = x;

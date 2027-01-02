@@ -19,7 +19,7 @@ async def boot(dut, name, ui_idle):
     path = os.path.join(HERE, "..", "programs", name + ".cmi")
     with open(path) as f:
         words = assemble(f.read(), base_dir=os.path.dirname(path))[0]
-    assert len(words) <= 256, f"{name} does not fit"
+    assert len(words) <= 512, f"{name} does not fit"
     cocotb.start_soon(Clock(dut.clk, 16, unit="ns").start())
     dut.ena.value = 1
     dut.uio_in.value = 0
